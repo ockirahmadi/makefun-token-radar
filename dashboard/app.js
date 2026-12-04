@@ -64,7 +64,11 @@
     var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
     var extra = Math.min(Math.max((row.chains || []).length - 1, 0), model.breadth_max_chains);
     var breadth = 1 + extra * model.breadth_per_chain;
-    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growthMult * maturity * breadth));
+    // The fitted factors are per-row (from the snapshot's own live peers) and stay fixed
+    // while the sandbox moves only the base multiple and the growth weight.
+    var catFactor = (row.category_factor === null || row.category_factor === undefined) ? 1 : row.category_factor;
+    var odds = (row.token_odds === null || row.token_odds === undefined) ? 1 : row.token_odds;
+    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * catFactor * odds * growthMult * maturity * breadth));
   }
 
   // ---- the farm plan, the same derivation main.ts writes to board.json ----
@@ -103,16 +107,31 @@
     if (s.length < 20) s = s + ' Keep a note of the date and the transaction hash.';
     return s;
   }
-  function farmSteps(p) {
+  function fmtVerdictUsd(n) {
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(1) + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
+    return '$' + Math.round(n);
+  }
+  function farmSteps(p, implied) {
     var chain = chainOf(p);
     var capital = capitalFor(p);
     var days = activeDaysFor(p.age_days);
+    var openGas = capital >= 200 ? 10 : 5;
+    var weeks = Math.max(1, Math.ceil(days / 7));
+    var totalGas = 3 + openGas + 2 * weeks;
+    var activeMinutes = 10 + 20 + 10 * weeks + 10 + 5;
+    var activeHours = Math.round((activeMinutes / 60) * 10) / 10;
+    var perHour = Math.round(implied / (activeMinutes / 60));
+    var gasPct = implied > 0 ? (totalGas / implied) * 100 : 0;
+    var gasPctText = gasPct < 0.01 ? 'under 0.01%' : gasPct.toFixed(2) + '%';
     return [
       { text: 'Set aside one wallet for this farm only, fund it with $' + capital + ' plus gas, and store its seed phrase offline where nobody else can reach it.', cost: 'about $3 of gas for the first transfer', time: '10 minutes' },
-      { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 200 ? 10 : 5) + ' of gas', time: '20 minutes to open' },
+      { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + openGas + ' of gas', time: '20 minutes to open' },
       { text: 'Do one real action every week on the protocol — a deposit, a swap, a borrow, a vote — and keep each receipt.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
       { text: 'Stay active for at least ' + days + ' days, so the activity spans more than one snapshot window.', cost: 'the $' + capital + ' stays in the position', time: days + ' days' },
       { text: 'When a points page or a claim opens, use only the link the protocol itself publishes, and never pay anyone to claim for you.', cost: 'nothing to check; never pay to claim', time: '10 minutes' },
+      { text: 'Verdict: about $' + totalGas + ' of gas and ' + activeHours + ' hours of active time over ' + days + ' days to farm a launch the model prices at ' + fmtVerdictUsd(implied) + '. The gas is ' + gasPctText + ' of the implied value, about ' + fmtVerdictUsd(perHour) + ' of implied value for each hour you spend — but that is the whole launch, never your share. Farm it only if you would use the protocol anyway.', cost: 'about $' + totalGas + ' of gas in all', time: 'about ' + activeHours + ' hours over ' + days + ' days' },
       { text: 'Log the wallet, the dates and every transaction hash, so you can repeat the farm or unwind it cleanly.', cost: 'nothing but the log', time: '5 minutes' },
     ].map(stepText);
   }
@@ -208,6 +227,9 @@
       kpi('Top implied value', fmtUsd(top[0].implied), esc(top[0].row.name) + ' · rank 1') +
       '</section>';
 
+    // integrity strip: the calibration evidence, from the snapshot's own live peers
+    html += integrityHtml();
+
     // top 5 spotlight
     html += '<section class="spot"><div class="spot-head"><h2>Top 5 by implied value</h2><p>The five launches the model prices highest, right now.</p></div><div class="cards">';
     top.slice(0, 5).forEach(function (item, i) {
@@ -296,14 +318,15 @@
     // sandbox + method
     html += '<section class="lower">' +
       '<div class="panel"><h2>Model sandbox</h2>' +
-      '<p>Change the model\u2019s two weights and the board re-ranks live, from the same snapshot figures. Nothing here is a hard-coded list: the same function scores every row.</p>' +
+      '<p>Change the model\u2019s two weights and the board re-ranks live, from the same snapshot figures. The fitted base multiple, the category factors and the token odds stay as the snapshot fitted them; only these two weights move. Nothing here is a hard-coded list: the same function scores every row.</p>' +
       '<div class="sliders">' +
       '<label class="slider-row"><span>Base multiple</span><input type="range" id="sb-base" min="0.1" max="0.5" step="0.01" value="' + state.baseMultiple + '"><output>' + state.baseMultiple.toFixed(2) + '×</output></label>' +
       '<label class="slider-row"><span>Growth weight</span><input type="range" id="sb-growth" min="0" max="1" step="0.05" value="' + state.growthWeight + '"><output>' + state.growthWeight.toFixed(2) + '×</output></label>' +
       '</div><div class="sandbox-actions"><button class="btn ghost" id="sb-reset">Reset to published model</button>' +
-      '<span class="sandbox-note">' + (sandboxActive() ? 'Sandbox active — board re-ranked.' : 'Published model: base 0.30×, growth 0.60×.') + '</span></div></div>' +
+      '<span class="sandbox-note">' + (sandboxActive() ? 'Sandbox active — board re-ranked.' : 'Published model: base ' + DATA.model.base_multiple.toFixed(2) + '× (fitted), growth 0.60×.') + '</span></div></div>' +
       '<div class="panel"><h2>How the value is worked out</h2>' +
-      '<p><code>implied = TVL × 0.30 × growth × maturity × breadth</code></p>' +
+      '<p><code>implied = TVL × fitted × category × odds × growth × maturity × breadth</code></p>' +
+      '<p><b>Fitted</b> is the median market-cap-to-TVL ratio of the snapshot\u2019s own live-token peers (' + (DATA.fitted ? DATA.fitted.live_peer_count : 0) + ' peers). <b>Category</b> is that category\u2019s own median where it has 5+ live peers, as a factor over the fitted base (clamped 0.50–2.00). <b>Odds</b> is 0.70 + 0.30 × the share of protocols in the category that already trade a token.</p>' +
       '<p>Growth clamps the 7-day TVL change to −50%…+100% and weighs it 0.60×. Maturity rises from 0.70 to 1.00 over a protocol\u2019s first two years with no token (unknown listing date counts as 180 days). Breadth adds 2% per extra chain, up to four.</p>' +
       '<p>A protocol is pre-token when its record carries no market cap, no CoinGecko id and no symbol. Wrapped, staked and bridged products of a token that already trades are left out — they are not a launch still to come. The record is not proof: a protocol is said to record no token, never to have none.</p>' +
       '</div></section>';
@@ -320,6 +343,28 @@
 
   function kpi(label, value, note) {
     return '<div class="kpi"><div class="k-label">' + esc(label) + '</div><div class="k-value num">' + esc(value) + '</div><div class="k-note">' + esc(note) + '</div></div>';
+  }
+
+  // The integrity strip: the fitted model's calibration evidence, read from the snapshot's
+  // own live-token peers. Every number here is computed by the program from the snapshot,
+  // never typed in by hand.
+  function integrityHtml() {
+    var f = DATA.fitted;
+    if (!f) return '';
+    var fittedCats = Object.keys(f.category_multiple || {}).filter(function (c) {
+      return (f.category_factor || {})[c] !== undefined && (f.category_factor || {})[c] !== 1;
+    });
+    var catBits = fittedCats.slice(0, 5).map(function (c) {
+      return esc(c) + ' ' + (f.category_multiple[c] || 0).toFixed(2) + '×';
+    }).join(' · ');
+    var ho = (f.held_out || []).map(function (h) {
+      return 'Spearman ' + (h.spearman === null || h.spearman === undefined ? 'n/a' : h.spearman.toFixed(2));
+    }).join(' / ');
+    return '<section class="integrity" aria-label="How the model is calibrated">' +
+      '<span class="int-item"><b>Calibrated, not guessed.</b> Base multiple <span class="num">' + (f.global_multiple || 0).toFixed(2) + '×</span> = median mcap/TVL of <span class="num">' + (f.live_peer_count || 0) + '</span> live-token peers in this snapshot.</span>' +
+      '<span class="int-item">Category multiples fitted where a category has 5+ live peers' + (catBits ? ': <span class="num">' + catBits + '</span>' : '') + '.</span>' +
+      '<span class="int-item">Token odds from each category\u2019s own peer token rate. Held-out rank tests: <span class="num">' + esc(ho || 'n/a') + '</span>.</span>' +
+      '</section>';
   }
 
   function detailHtml(sel, model) {
@@ -348,15 +393,19 @@
         mcell('Token status', 'Trading', 'already issued — no farm plan') +
         '</div><p style="margin-top:16px;color:var(--muted);font-size:13.5px">This protocol already has a token that trades, so it sits outside the ranked board. It is shown here so the reader can compare a live token\u2019s market value with a pre-token protocol\u2019s implied one.</p>';
     } else {
+      var catFactor = (r.category_factor === null || r.category_factor === undefined) ? 1 : r.category_factor;
+      var oddsMult = (r.token_odds === null || r.token_odds === undefined) ? 1 : r.token_odds;
       html += '<div class="model-grid">' +
         mcell('Implied value', fmtUsd(implied), 'rank ' + r.rank + ' of ' + DATA.board_size) +
-        mcell('Base · TVL × 0.30', fmtUsd(r.tvl_usd * model.base_multiple), 'TVL ' + fmtUsd(r.tvl_usd)) +
-        mcell('Growth ×' + growthMult.toFixed(2), fmtPct(r.change_7d), '7-day change, clamped −50…+100%') +
+        mcell('Base · TVL × ' + model.base_multiple.toFixed(2), fmtUsd(r.tvl_usd * model.base_multiple), 'TVL ' + fmtUsd(r.tvl_usd)) +
+        mcell('Category ×' + catFactor.toFixed(2), esc(r.category || 'No category'), 'fitted from live peers') +
+        mcell('Token odds ×' + oddsMult.toFixed(2), Math.round((oddsMult - 0.7) / 0.3 * 100) + '% of peers trade', 'share of this category with a token') +
+        mcell('Growth ×' + growthMult.toFixed(2), fmtPct(r.change_7d), '7-day change') +
         mcell('Maturity ×' + maturity.toFixed(2), fmtAge(r.age_days), 'running with no token') +
         mcell('Breadth ×' + breadth.toFixed(2), String((r.chains || []).length) + ' chain' + ((r.chains || []).length === 1 ? '' : 's'), '2% per extra chain, up to four') +
         '</div>';
-      var steps = farmSteps(r);
-      html += '<div class="farm"><h3>How to farm it — six steps</h3><ol>';
+      var steps = farmSteps(r, implied);
+      html += '<div class="farm"><h3>How to farm it — seven steps</h3><ol>';
       steps.forEach(function (s) {
         // Each step is "Action. Cost: … . Time: … ." — split for display.
         var costAt = s.indexOf(' Cost: ');
@@ -457,4 +506,11 @@
 
   readHash();
   render();
+  // Deep-linking to a protocol scrolls its detail into view, so a shared link (and a
+  // screenshot taken from one) opens on the detail itself, from its top, with no board row
+  // cut off above it.
+  if (state.selected) {
+    var d0 = document.getElementById('detail');
+    if (d0) d0.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }
 })();

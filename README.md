@@ -1,5 +1,9 @@
 # Token Radar — best token launch radar (token-radar-01)
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/ockirahmadi/makefun-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/ockirahmadi/makefun-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
 A program that reads a sealed snapshot of every protocol DefiLlama tracks and writes a
 web dashboard ranking the protocols that **record no token yet** by what their launch would
 be worth — each with the steps to farm it.
@@ -83,3 +87,7 @@ Snapshot: DefiLlama protocols API, fetched 2026-11-14 (`as_of` 2026-11-14). 758 
 at or above $5,000,000 TVL; watchlist floor $50,000,000; 40 protocols on the watchlist.
 The snapshot is sealed kit input and is not in this repository; the program reads it from
 `/input` at grade time.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
